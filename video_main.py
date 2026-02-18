@@ -1,56 +1,56 @@
 import cv2
+import time
 from engine import AlprEngine
 from utils import PlateValidator, PlateHistory
+from visualizer import ImageEvidenceExporter
 
 
-def run_system(video_path):
-    # initializarea motorului de analiza si a utilitarelor pentru validare sintactica
-    engine = AlprEngine()
-    validator = PlateValidator()
-    # configurarea sistemului de persistenta pentru asigurarea stabilitatii temporale a detectiilor
-    stability = PlateHistory(min_hits=2)
-
-    # instantierea obiectului pentru captura si procesarea secventiala a fluxului video
-    cap = cv2.VideoCapture(video_path)
+def run_live_system():
+    engine, validator, stability, exporter = AlprEngine(), PlateValidator(), PlateHistory(), ImageEvidenceExporter()
+    cap = cv2.VideoCapture(0)  # Camera LIVE
 
     while cap.isOpened():
+        t_start = time.perf_counter()
         ret, frame = cap.read()
         if not ret: break
 
-        # redimensionarea cadrului pentru optimizarea proceselor de afisare si calculul factorilor de scala
         view = cv2.resize(frame, (800, 600))
-        scale_x, scale_y = 800 / frame.shape[1], 600 / frame.shape[0]
-
-        # identificarea regiunilor de interes care contin potentiale placute de inmatriculare
+        sx, sy = 800 / frame.shape[1], 600 / frame.shape[0]
         candidates, _ = engine.get_plate_candidates(frame)
 
         for roi, (x, y, w, h) in candidates:
-            # marcarea vizuala a regiunilor detectate prin bounding-box-uri galbene
-            cv2.rectangle(view, (int(x * scale_x), int(y * scale_y)),
-                          (int((x + w) * scale_x), int((y + h) * scale_y)), (0, 255, 255), 2)
+            # FIX: Prevenire UnboundLocalError
+            clean = None
 
-            # aplicarea algoritmului avansat de recunoastere optica a caracterelor pe regiunea extrasa
-            results, _ = engine.advanced_ocr(roi)
-            for (_, text, prob) in results:
-                if len(text) > 3: print(f"[DEBUG] Sir de caractere identificat: {text}")
+            # 1. Obtinem rezultate si imagini de debug
+            results, proc_gray, proc_binary = engine.advanced_ocr(roi)
 
-                # filtrarea textului prin validatorul sintactic si verificarea constantei in timp
+            # 2. Afisare ferestre LIVE de Debug
+            cv2.imshow("Debug: 1. Cropped Plate", cv2.resize(roi, (300, 80)))
+            cv2.imshow("Debug: 2. Grayscale Processed", cv2.resize(proc_gray, (300, 80)))
+            cv2.imshow("Debug: 3. Binary (OCR Input)", cv2.resize(proc_binary, (300, 80)))
+
+            cv2.rectangle(view, (int(x * sx), int(y * sy)), (int((x + w) * sx), int((y + h) * sy)), (0, 255, 255), 2)
+
+            for (_, text, _) in results:
                 clean = validator.validate(text)
                 if clean and stability.is_stable(clean):
-                    # evidentierea grafica a rezultatului validat final prin bounding-box verde
-                    cv2.rectangle(view, (int(x * scale_x), int(y * scale_y)),
-                                  (int((x + w) * scale_x), int((y + h) * scale_y)), (0, 255, 0), 4)
-                    print(f" >>> REZULTAT VALIDAT FINAL: {clean} <<<")
+                    # FIX: create_evidence apelat corect
+                    evidence = exporter.create_evidence(frame, roi, clean, (x, y, w, h))
+                    exporter.save_result(evidence, clean)
 
-        # actualizarea interfetei grafice si monitorizarea intreruperilor de la utilizator
-        cv2.imshow("ALPR Academic Dashboard", view)
+                    cv2.rectangle(view, (int(x * sx), int(y * sy)),
+                                  (int((x + w) * sx), int((y + h) * sy)), (0, 255, 0), 4)
+
+        latency = (time.perf_counter() - t_start) * 1000
+        cv2.putText(view, f"Latency: {latency:.1f}ms", (10, 30), 0, 0.7, (0, 255, 255), 2)
+        cv2.imshow("ALPR Academic LIVE Dashboard", view)
+
         if cv2.waitKey(1) & 0xFF == ord('q'): break
 
-    # eliberarea resurselor hardware si inchiderea ferestrelor de sistem
-    cap.release()
+    cap.release();
     cv2.destroyAllWindows()
 
 
 if __name__ == "__main__":
-    # executia sistemului asupra fisierului video tinta
-    run_system("Generare_Videoclip_Masini_cu_Placute.mp4")
+    run_live_system()
