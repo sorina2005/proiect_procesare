@@ -13,8 +13,6 @@ class PlateValidator:
     def clean_text(self, text):
         t = re.sub(r'[^A-Z0-9]', '', str(text).upper())
         if len(t) == 6 and t[:3].isdigit(): t = "B" + t
-
-        # Corecție V / M pentru telefoane
         if len(t) >= 6:
             sufix = t[-3:].replace('M', 'V').replace('0', 'O').replace('5', 'S')
             t = t[:-3] + sufix

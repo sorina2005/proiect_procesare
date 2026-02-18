@@ -41,16 +41,39 @@ class AlprEngine:
         return candidates, dilated
 
     def advanced_ocr(self, roi):
-        """Returnează rezultatele OCR și etapele de imagine (Gray, Binary)."""
+        """Procesare optimizata pentru ecrane de telefon si eliminarea confuziei V/M."""
         gray = cv2.cvtColor(roi, cv2.COLOR_BGR2GRAY)
 
-        # Filtru de sharpening pentru a separa caracterele
-        kernel = np.array([[0, -1, 0], [-1, 5, -1], [0, -1, 0]], dtype=np.float32)
-        sharpened = cv2.filter2D(gray, -1, kernel)
+        # 1. CLAHE: Normalizeaza lumina pe suprafata placutei
+        # Aceasta tehnica imbunatateste contrastul local fara a amplifica zgomotul digital.
+        clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
+        enhanced = clahe.apply(gray)
 
-        # Binarizare adaptivă pentru contrast maxim
-        binary = cv2.adaptiveThreshold(sharpened, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C,
-                                       cv2.THRESH_BINARY, 11, 2)
+        # 2. Denoising: Un blur Gaussian usor (3x3)
+        # Previne interpretarea pixelilor ecranului ca fiind fragmente de litere.
+        blurred = cv2.GaussianBlur(enhanced, (3, 3), 0)
 
-        results = self.reader.readtext(binary)
-        return results, sharpened, binary
+        # 3. Binarizare Adaptiva cu bloc marit la 13
+        # Ajuta la mentinerea formei literelor groase specifice formatului RO.
+        binary = cv2.adaptiveThreshold(blurred, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C,
+                                       cv2.THRESH_BINARY, 13, 2)
+
+        # 4. Operatie Morfologica 'Opening'
+        # Elimina micile puncte albe parazite care pot aparea din reflexii.
+        kernel = np.ones((2, 2), np.uint8)
+        binary = cv2.morphologyEx(binary, cv2.MORPH_OPEN, kernel)
+
+        results = self.reader.readtext(binary, allowlist='ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789')
+
+        # Returnam etapele pentru ferestrele de debug
+        return results, blurred, binary
+
+    def improve_image(roi):
+        # Conversie in grayscale daca nu este deja
+        gray = cv2.cvtColor(roi, cv2.COLOR_BGR2GRAY)
+        # Aplicare CLAHE pentru contrast local imbunatatit (util pentru ecrane)
+        clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
+        enhanced = clahe.apply(gray)
+        # Filtru bilateral pentru a elimina zgomotul (Moire) pastrand marginile
+        denoised = cv2.bilateralFilter(enhanced, 9, 75, 75)
+        return denoised
